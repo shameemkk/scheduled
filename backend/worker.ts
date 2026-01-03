@@ -11,7 +11,8 @@ const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY || '';
 const MAX_CONCURRENCY = parseInt(process.env.MAX_CONCURRENCY || '50', 10);
 const EXTERNAL_API_URL = process.env.EXTERNAL_API_URL || '';
-const EXTERNAL_API_TIMEOUT = 60000;
+const EXTERNAL_API_TIMEOUT = 360000;
+const API_CALL_DELAY = parseInt(process.env.API_CALL_DELAY || '250', 10); // Delay in ms before each API call
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
     console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY in .env');
@@ -88,6 +89,9 @@ async function processRow(row: any) {
     const start = Date.now();
 
     try {
+        // Small delay to stagger concurrent API calls
+        await sleep(API_CALL_DELAY);
+
         const response = await axios.post(EXTERNAL_API_URL, {
             url: row.url
         }, {
@@ -120,7 +124,10 @@ async function processRow(row: any) {
         if (axios.isAxiosError(err)) {
             errorMessage = err.message;
             if (err.code === 'ECONNABORTED') errorMessage = 'Timeout';
-            if (err.response) errorMessage = `API Error ${err.response.status} , ${err.response.data.error.message}`;
+            if (err.response) {
+                const apiError = err.response.data?.error?.message || err.response.data?.message || JSON.stringify(err.response.data);
+                errorMessage = `API Error ${err.response.status}: ${apiError}`;
+            }
         } else if (err instanceof Error) {
             errorMessage = err.message;
         }
@@ -172,10 +179,6 @@ async function mainLoop() {
         .select('*', { count: 'exact', head: true })
         .eq('status', 'queued');
 
-    // const { count: nullCount, error: nErr } = await supabase
-    //     .from('email_scraper_node')
-    //     .select('*', { count: 'exact', head: true })
-    //     .is('status', null);
 
     if (qErr) {
         console.error("Startup check failed. Check credentials/connection.", qErr);
@@ -183,8 +186,7 @@ async function mainLoop() {
         console.log(`Startup Status: Queued=${queuedCount}`);
 
         if ((queuedCount || 0) === 0) {
-            console.warn('\n⚠️ WARNING: Found URLs with NULL status but 0 queued.');
-            console.warn('   Please run update in Supabase SQL Editor: UPDATE email_scraper_node SET status = \'queued\' WHERE status IS NULL;\n');
+            console.warn('\n⚠️ WARNING: Found 0 queued items in database. Ensure items are set to \'queued\' status.');
         }
     }
 
