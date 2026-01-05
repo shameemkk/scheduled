@@ -11,7 +11,7 @@ const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY || '';
 const MAX_CONCURRENCY = parseInt(process.env.MAX_CONCURRENCY || '50', 10);
 const EXTERNAL_API_URL = process.env.EXTERNAL_API_URL || '';
-const EXTERNAL_API_TIMEOUT = 360000;
+const EXTERNAL_API_TIMEOUT = 300000;
 const API_CALL_DELAY = parseInt(process.env.API_CALL_DELAY || '250', 10); // Delay in ms before each API call
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
@@ -186,7 +186,19 @@ async function mainLoop() {
         console.log(`Startup Status: Queued=${queuedCount}`);
 
         if ((queuedCount || 0) === 0) {
-            console.warn('\n⚠️ WARNING: Found 0 queued items in database. Ensure items are set to \'queued\' status.');
+            console.log('No queued items found. Checking for retryable error jobs...');
+            
+            // Re-queue error jobs with retry_count <= 2 using RPC
+            const { data: retriedCount, error: retryErr } = await supabase
+                .rpc('retry_error_jobs');
+
+            if (retryErr) {
+                console.error('Error retrying failed jobs:', retryErr);
+            } else if (retriedCount && retriedCount > 0) {
+                console.log(`♻️ Re-queued ${retriedCount} error jobs for retry.`);
+            } else {
+                console.warn('\n⚠️ WARNING: No queued or retryable error items found in database.');
+            }
         }
     }
 
@@ -206,6 +218,16 @@ async function mainLoop() {
                     });
                 } else {
                     if (queue.size === 0 && queue.pending === 0) {
+                        // No queued jobs, check for retryable error jobs
+                        const { data: retriedCount, error: retryErr } = await supabase
+                            .rpc('retry_error_jobs');
+
+                        if (!retryErr && retriedCount && retriedCount > 0) {
+                            console.log(`♻️ Re-queued ${retriedCount} error jobs for retry.`);
+                            backoffMs = 1000;
+                            continue;
+                        }
+
                         console.log(`Queue empty. Waiting ${backoffMs}ms...`);
                         await sleep(backoffMs);
                         backoffMs = Math.min(backoffMs * 2, maxBackoff);

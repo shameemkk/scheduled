@@ -51,3 +51,21 @@ BEGIN
   RETURNING *;
 END;
 $$ LANGUAGE plpgsql;
+
+-- RPC Function to retry error jobs
+CREATE OR REPLACE FUNCTION retry_error_jobs()
+RETURNS INT AS $$
+DECLARE
+  affected_rows INT;
+BEGIN
+  UPDATE public.email_scraper_node
+  SET status = 'queued',
+      retry_count = retry_count + 1,
+      updated_at = NOW()
+  WHERE status = 'error'
+    AND retry_count <= 2;
+  
+  GET DIAGNOSTICS affected_rows = ROW_COUNT;
+  RETURN affected_rows;
+END;
+$$ LANGUAGE plpgsql;
