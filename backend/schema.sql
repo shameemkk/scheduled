@@ -7,6 +7,7 @@ create table if not exists public.email_scraper_node (
   facebook_urls text[] null,
   emails text[] null,
   message text null,
+  retry_count integer not null default 0,
   updated_at timestamp with time zone not null default now(),
   constraint email_scraper_node_pkey primary key (id)
 ) TABLESPACE pg_default;
